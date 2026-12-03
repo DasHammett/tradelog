@@ -151,6 +151,10 @@ def get_dashboard_metrics(period: str = "mtd"):
     win_rate   = round(len(winners) / total * 100, 1) if total else 0
     avg_win    = round(gross_profit / len(winners), 2) if winners else 0
     avg_loss   = round(gross_loss   / len(losers),  2) if losers  else 0
+    # R ratio (payoff): average winner / average loser, from unrounded sums.
+    # None when there is nothing to divide by.
+    r_ratio    = round((gross_profit / len(winners)) / (gross_loss / len(losers)), 2) \
+                 if winners and gross_loss else None
     expectancy = round((win_rate/100 * avg_win) - ((1 - win_rate/100) * avg_loss), 2) if total else 0
     # Extra counts for Card 1
     total_executions = StgExecution.query.filter(
@@ -198,6 +202,9 @@ def get_dashboard_metrics(period: str = "mtd"):
         "profit_factor":    profit_factor,
         "avg_winner":       avg_win,
         "avg_loser":        avg_loss,
+        "total_winners":    round(gross_profit, 2),
+        "total_losers":     round(gross_loss, 2),
+        "r_ratio":          r_ratio,
         "expectancy":       expectancy,
         "max_drawdown":     round(max_dd, 2),
         "total_trades":     total,

@@ -5,6 +5,7 @@
 {% set m = metrics %}
 {% set ht = m.hold_time %}
 {% set max_bar = [m.avg_winner, m.avg_loser] | max %}
+{% set max_total = [m.total_winners, m.total_losers] | max %}
 {% set max_ht  = [ht.winners,  ht.losers]   | max %}
 
 <!-- Header -->
@@ -27,7 +28,7 @@
   <!-- ── ROW 1: 2 merged cards (fixed height) ── -->
   <div class="grid grid-cols-2 gap-3 shrink-0">
 
-    <!-- CARD 1: Donut + 6 equal stats -->
+    <!-- CARD 1: Donut + 7 equal stats -->
     <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 flex gap-4 items-center">
 
       <!-- Donut -->
@@ -39,56 +40,82 @@
         </div>
       </div>
 
-      <!-- 6 equal stats in 3x2 grid -->
-      <div class="flex-1 grid grid-cols-3 gap-x-4 gap-y-3">
+      <!-- Stats grid: 4 on the first row, 3 on the second -->
+      <div class="flex-1 grid grid-cols-4 gap-x-4 gap-y-3">
         <div>
           <p class="text-slate-200 text-xs uppercase tracking-wide mb-1">Total Gain / Loss</p>
-          <p class="text-2xl font-bold {% if m.net_pnl >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+          <p class="text-lg min-[1700px]:text-2xl font-bold {% if m.net_pnl >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
             ${{ "%.2f"|format(m.net_pnl) }}
           </p>
         </div>
         <div>
           <p class="text-slate-200 text-xs uppercase tracking-wide mb-1">Trades</p>
-          <p class="text-2xl font-bold text-white">{{ m.total_trades }}</p>
+          <p class="text-lg min-[1700px]:text-2xl font-bold text-white">{{ m.total_trades }}</p>
         </div>
         <div>
           <p class="text-slate-200 text-xs uppercase tracking-wide mb-1">Executions</p>
-          <p class="text-2xl font-bold text-white">{{ m.total_executions }}</p>
+          <p class="text-lg min-[1700px]:text-2xl font-bold text-white">{{ m.total_executions }}</p>
+        </div>
+        <div title="Average winner / average loser">
+          <p class="text-slate-200 text-xs uppercase tracking-wide mb-1">R Ratio</p>
+          <p class="text-lg min-[1700px]:text-2xl font-bold {% if m.r_ratio is none %}text-white{% elif m.r_ratio >= 1 %}text-emerald-400{% else %}text-red-400{% endif %}">
+            {{ "—" if m.r_ratio is none else "%.2f"|format(m.r_ratio) }}
+          </p>
         </div>
         <div>
           <p class="text-slate-200 text-xs uppercase tracking-wide mb-1">Commissions</p>
-          <p class="text-2xl font-bold text-white">${{ "%.2f"|format(m.total_commissions) }}</p>
+          <p class="text-lg min-[1700px]:text-2xl font-bold text-white">${{ "%.2f"|format(m.total_commissions) }}</p>
         </div>
         <div>
           <p class="text-slate-200 text-xs uppercase tracking-wide mb-1">Avg Daily Trades</p>
-          <p class="text-2xl font-bold text-white">{{ m.daily_avg_trades }}</p>
+          <p class="text-lg min-[1700px]:text-2xl font-bold text-white">{{ m.daily_avg_trades }}</p>
         </div>
         <div>
           <p class="text-slate-200 text-xs uppercase tracking-wide mb-1">Avg Daily Symbols</p>
-          <p class="text-2xl font-bold text-white">{{ m.daily_avg_symbols }}</p>
+          <p class="text-lg min-[1700px]:text-2xl font-bold text-white">{{ m.daily_avg_symbols }}</p>
         </div>
       </div>
     </div>
 
-    <!-- CARD 2: Avg Winner/Loser + Hold Time -->
+    <!-- CARD 2: Avg and Total Winner/Loser + Hold Time -->
     <div class="bg-slate-800 border border-slate-700 rounded-xl p-4">
-      <div class="grid grid-cols-2 gap-4 h-full">
+      <div class="grid grid-cols-3 gap-4 h-full">
         <!-- Avg Winner vs Loser -->
         <div>
           <p class="text-slate-300 text-xs uppercase tracking-wide mb-3">Avg Winner vs Loser</p>
           <div class="space-y-4">
             <div>
-              <p class="text-emerald-400 text-3xl font-bold mb-1.5">${{ "%.2f"|format(m.avg_winner) }}</p>
+              <p class="text-emerald-400 text-xl 2xl:text-3xl font-bold mb-1.5">${{ "%.2f"|format(m.avg_winner) }}</p>
               <div class="h-2 bg-slate-700 rounded-full overflow-hidden">
                 <div class="h-full bg-emerald-500 rounded-full"
                      style="width:{% if max_bar > 0 %}{{ [m.avg_winner/max_bar*100,100]|min|round }}%{% else %}0%{% endif %}"></div>
               </div>
             </div>
             <div>
-              <p class="text-red-400 text-3xl font-bold mb-1.5">-${{ "%.2f"|format(m.avg_loser) }}</p>
+              <p class="text-red-400 text-xl 2xl:text-3xl font-bold mb-1.5">-${{ "%.2f"|format(m.avg_loser) }}</p>
               <div class="h-2 bg-slate-700 rounded-full overflow-hidden">
                 <div class="h-full bg-red-500 rounded-full"
                      style="width:{% if max_bar > 0 %}{{ [m.avg_loser/max_bar*100,100]|min|round }}%{% else %}0%{% endif %}"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- Total Winners vs Losers -->
+        <div class="border-l border-slate-700 pl-4">
+          <p class="text-slate-300 text-xs uppercase tracking-wide mb-3">Total Win vs Loss</p>
+          <div class="space-y-4">
+            <div>
+              <p class="text-emerald-400 text-xl 2xl:text-3xl font-bold mb-1.5">${{ "%.2f"|format(m.total_winners) }}</p>
+              <div class="h-2 bg-slate-700 rounded-full overflow-hidden">
+                <div class="h-full bg-emerald-500 rounded-full"
+                     style="width:{% if max_total > 0 %}{{ [m.total_winners/max_total*100,100]|min|round }}%{% else %}0%{% endif %}"></div>
+              </div>
+            </div>
+            <div>
+              <p class="text-red-400 text-xl 2xl:text-3xl font-bold mb-1.5">-${{ "%.2f"|format(m.total_losers) }}</p>
+              <div class="h-2 bg-slate-700 rounded-full overflow-hidden">
+                <div class="h-full bg-red-500 rounded-full"
+                     style="width:{% if max_total > 0 %}{{ [m.total_losers/max_total*100,100]|min|round }}%{% else %}0%{% endif %}"></div>
               </div>
             </div>
           </div>
@@ -98,14 +125,14 @@
           <p class="text-slate-300 text-xs uppercase tracking-wide mb-3">Hold Time (min)</p>
           <div class="space-y-4">
             <div>
-              <p class="text-emerald-400 text-3xl font-bold mb-1.5">{{ ht.winners }}</p>
+              <p class="text-emerald-400 text-xl 2xl:text-3xl font-bold mb-1.5">{{ ht.winners }}</p>
               <div class="h-2 bg-slate-700 rounded-full overflow-hidden">
                 <div class="h-full bg-emerald-500 rounded-full"
                      style="width:{% if max_ht > 0 %}{{ [ht.winners/max_ht*100,100]|min|round }}%{% else %}0%{% endif %}"></div>
               </div>
             </div>
             <div>
-              <p class="text-red-400 text-3xl font-bold mb-1.5">{{ ht.losers }}</p>
+              <p class="text-red-400 text-xl 2xl:text-3xl font-bold mb-1.5">{{ ht.losers }}</p>
               <div class="h-2 bg-slate-700 rounded-full overflow-hidden">
                 <div class="h-full bg-red-500 rounded-full"
                      style="width:{% if max_ht > 0 %}{{ [ht.losers/max_ht*100,100]|min|round }}%{% else %}0%{% endif %}"></div>
