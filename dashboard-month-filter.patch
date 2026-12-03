@@ -1,0 +1,90 @@
+diff --git a/app/routes/dashboard.py b/app/routes/dashboard.py
+index 1018075..b67da59 100644
+--- a/app/routes/dashboard.py
++++ b/app/routes/dashboard.py
+@@ -1,5 +1,5 @@
+ from flask import Blueprint, render_template, request
+-from app.services.metrics import get_dashboard_metrics
++from app.services.metrics import get_dashboard_metrics, get_closed_months
+ 
+ dashboard_bp = Blueprint("dashboard", __name__)
+ 
+@@ -12,5 +12,12 @@ def index():
+     period = request.args.get("period", "mtd")
+     if period not in VALID_PERIODS:
+         period = "mtd"
+-    metrics = get_dashboard_metrics(period=period)
+-    return render_template("dashboard.html", metrics=metrics, period=period)
+\ No newline at end of file
++    # A closed month (?month=YYYY-MM) overrides the period buttons.
++    # Anything not in the list (bad value, current month, empty month) is ignored.
++    months = get_closed_months()
++    month = next((m for m in months if m.strftime("%Y-%m") == request.args.get("month")), None)
++    if month:
++        period = "month"
++    metrics = get_dashboard_metrics(period=period, month=month)
++    return render_template("dashboard.html", metrics=metrics, period=period,
++                           months=months, month=month)
+\ No newline at end of file
+diff --git a/app/services/metrics.py b/app/services/metrics.py
+index 4574b32..e122d7e 100644
+--- a/app/services/metrics.py
++++ b/app/services/metrics.py
+@@ -117,10 +117,22 @@ def _hold_time(rt_rows):
+         "winners": round(sum(win_times)  / len(win_times),  1) if win_times  else 0,
+         "losers":  round(sum(loss_times) / len(loss_times), 1) if loss_times else 0,
+     }
+-def get_dashboard_metrics(period: str = "mtd"):
++def get_closed_months():
++    """First day of every finished month that has data, newest first."""
++    current = date.today().replace(day=1)
++    rows = db.session.query(DailySummary.date).filter(DailySummary.date < current).all()
++    return sorted({d.replace(day=1) for (d,) in rows}, reverse=True)
++
++
++def get_dashboard_metrics(period: str = "mtd", month: date = None):
+     today = date.today()
++    end = today
+ 
+-    if period == "wtd":
++    if period == "month":
++        # A whole closed month: 1st to last day
++        start = month
++        end = (month + timedelta(days=32)).replace(day=1) - timedelta(days=1)
++    elif period == "wtd":
+         # Week starts Monday
+         start = today - timedelta(days=today.weekday())
+     elif period == "mtd":
+@@ -130,7 +142,6 @@ def get_dashboard_metrics(period: str = "mtd"):
+     else:  # "all"
+         start = date(2000, 1, 1)
+ 
+-    end = today
+     summaries = DailySummary.query.filter(
+         DailySummary.date >= start,
+         DailySummary.date <= end
+diff --git a/app/templates/dashboard.html b/app/templates/dashboard.html
+index 31dfa5b..d7c91b4 100644
+--- a/app/templates/dashboard.html
++++ b/app/templates/dashboard.html
+@@ -12,6 +12,20 @@
+ <div class="flex items-center justify-between mb-3">
+   <h1 class="text-lg font-bold text-white">Dashboard</h1>
+   <div class="flex gap-2">
++    {% if months %}
++    <form method="get">
++      <select name="month" aria-label="Closed month" onchange="this.form.submit()"
++              class="px-3 py-1 rounded-lg text-sm font-medium cursor-pointer
++                     {% if month %}bg-sky-600 text-white{% else %}bg-slate-700 text-slate-300 hover:bg-slate-600{% endif %}">
++        <option value="" class="bg-slate-800">Month…</option>
++        {% for mo in months %}
++        <option value="{{ mo.strftime('%Y-%m') }}" class="bg-slate-800" {% if mo == month %}selected{% endif %}>
++          {{ mo.strftime('%B %Y') }}
++        </option>
++        {% endfor %}
++      </select>
++    </form>
++    {% endif %}
+     {% for p, label in [("wtd", "WTD"), ("mtd", "MTD"), ("ytd", "YTD"), ("all", "ALL")] %}
+     <a href="?period={{ p }}"
+        class="px-3 py-1 rounded-lg text-sm font-medium transition-colors

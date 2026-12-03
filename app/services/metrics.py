@@ -117,10 +117,22 @@ def _hold_time(rt_rows):
         "winners": round(sum(win_times)  / len(win_times),  1) if win_times  else 0,
         "losers":  round(sum(loss_times) / len(loss_times), 1) if loss_times else 0,
     }
-def get_dashboard_metrics(period: str = "mtd"):
-    today = date.today()
+def get_closed_months():
+    """First day of every finished month that has data, newest first."""
+    current = date.today().replace(day=1)
+    rows = db.session.query(DailySummary.date).filter(DailySummary.date < current).all()
+    return sorted({d.replace(day=1) for (d,) in rows}, reverse=True)
 
-    if period == "wtd":
+
+def get_dashboard_metrics(period: str = "mtd", month: date = None):
+    today = date.today()
+    end = today
+
+    if period == "month":
+        # A whole closed month: 1st to last day
+        start = month
+        end = (month + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    elif period == "wtd":
         # Week starts Monday
         start = today - timedelta(days=today.weekday())
     elif period == "mtd":
@@ -130,7 +142,6 @@ def get_dashboard_metrics(period: str = "mtd"):
     else:  # "all"
         start = date(2000, 1, 1)
 
-    end = today
     summaries = DailySummary.query.filter(
         DailySummary.date >= start,
         DailySummary.date <= end
