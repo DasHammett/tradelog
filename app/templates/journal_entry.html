@@ -52,6 +52,37 @@
 </div>
 {% endif %}
 
+{% if cycles %}
+<!-- One chart per position cycle (flat to flat) -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+  {% for c in cycles %}
+  <div class="trade-card bg-slate-800 border border-slate-700 rounded-xl p-3 min-w-0"
+       data-symbol="{{ c.symbol }}" data-cycle="{{ c.cycle }}">
+    <div class="flex items-center justify-between gap-2 mb-2 text-sm">
+      <a href="/tradelog/trades/{{ entry_date.isoformat() }}/{{ c.symbol }}"
+         class="text-white font-semibold hover:text-brand">{{ c.symbol }}
+        <span class="text-slate-400 font-normal text-xs ml-1">
+          {{ c.start.strftime("%H:%M:%S") }} – {{ c.end.strftime("%H:%M:%S") }} ET
+          · {% if c.cycle == 0 %}unmatched sell{% else %}{{ "%.0f"|format(c.shares) }} sh{% endif %}{% if c.is_open %} · still open{% endif %}
+        </span>
+      </a>
+      {% if c.net_pnl is not none %}
+      <span class="font-bold {% if c.net_pnl > 0 %}text-emerald-400{% elif c.net_pnl < 0 %}text-red-400{% else %}text-slate-300{% endif %}">
+        ${{ "%.2f"|format(c.net_pnl) }}
+      </span>
+      {% endif %}
+    </div>
+    <div class="relative rounded-lg overflow-hidden bg-slate-900" style="height: 360px">
+      <div class="trade-chart"></div>
+      <p class="trade-status absolute inset-0 flex items-center justify-center text-center px-4 text-slate-400 text-xs">
+        Loading chart…
+      </p>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
 {% set editing = not (entry and entry.body) %}
 
 {% if entry and entry.body %}
@@ -116,6 +147,71 @@
 {% endblock %}
 
 {% block scripts %}
+{% if cycles %}
+<script src="{{ url_for('static', filename='trade_chart.js') }}"></script>
+<script>
+(function () {
+  const BASE    = "/tradelog/trades/{{ entry_date.isoformat() }}/";
+  const PAD     = 10 * 60;   // context before the first and after the last fill
+  const MIN_LEN = 30 * 60;   // so quick scalps are not stretched across the card
+
+  // One request per symbol, shared by its cycles; requests run one at a time
+  const requests = new Map();
+  let queue = Promise.resolve();
+  const sleep = s => new Promise(r => setTimeout(r, s * 1000));
+
+  async function fetchSymbol(symbol, status) {
+    for (let attempt = 0; ; attempt++) {
+      const data = await (await fetch(BASE + encodeURIComponent(symbol) + "/chart")).json();
+      if (!data.retry_after || attempt >= 5) return data;
+      status(`Waiting for the data provider rate limit (${data.retry_after}s)…`);
+      await sleep(data.retry_after);
+    }
+  }
+
+  function symbolData(symbol, status) {
+    if (!requests.has(symbol)) {
+      const p = queue.then(() => fetchSymbol(symbol, status));
+      queue = p.catch(() => {});
+      requests.set(symbol, p);
+    }
+    return requests.get(symbol);
+  }
+
+  async function show(card) {
+    const statusEl = card.querySelector(".trade-status");
+    const status = msg => { statusEl.textContent = msg; };
+    try {
+      const data = await symbolData(card.dataset.symbol, status);
+      if (data.error) { status(data.error); return; }
+      const fills = data.fills.filter(f => String(f.cycle) === card.dataset.cycle);
+      if (!fills.length) { status("No candles for these fill times."); return; }
+
+      let from = Math.min(...fills.map(f => f.start)) - PAD;
+      let to   = Math.max(...fills.map(f => f.end))   + PAD;
+      const short = MIN_LEN - (to - from);
+      if (short > 0) { from -= short / 2; to += short / 2; }
+
+      statusEl.remove();
+      TradelogChart.render(card.querySelector(".trade-chart"), data, {
+        fills, range: { from, to }, priceHeight: 250, macdHeight: 80, interactive: false,
+      });
+    } catch (e) {
+      status("Could not load chart: " + e.message);
+    }
+  }
+
+  // Draw each chart only when it is about to scroll into view
+  const observer = new IntersectionObserver(entries => {
+    entries.filter(e => e.isIntersecting).forEach(e => {
+      observer.unobserve(e.target);
+      show(e.target);
+    });
+  }, { rootMargin: "300px" });
+  document.querySelectorAll(".trade-card").forEach(c => observer.observe(c));
+})();
+</script>
+{% endif %}
 <script>
 function toggleEdit(on) {
   document.getElementById("edit-mode").classList.toggle("hidden", !on);

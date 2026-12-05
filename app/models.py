@@ -168,3 +168,22 @@ class TradeTag(db.Model):
     updated_at  = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     strategy = db.relationship("Strategy")
+
+
+# ---------------------------------------------------------------------------
+# Market data cache — raw 1-min bars, one row per symbol per day
+# ---------------------------------------------------------------------------
+
+class CandleCache(db.Model):
+    __tablename__ = "candle_cache"
+
+    id         = db.Column(db.Integer, primary_key=True)
+    symbol     = db.Column(db.String(20), nullable=False)
+    date       = db.Column(db.Date, nullable=False)
+    bars       = db.Column(db.LargeBinary, nullable=False)   # zlib-compressed JSON, unadjusted
+    bar_count  = db.Column(db.Integer, nullable=False, default=0)
+    fetched_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint("symbol", "date", name="uq_candle_symbol_date"),
+    )

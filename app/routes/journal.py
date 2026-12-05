@@ -1,5 +1,7 @@
 from flask import Blueprint, render_template, request, redirect, url_for
-from app.models import JournalEntry, DailySummary
+from app.models import JournalEntry, DailySummary, StgExecution
+from app.services.grouping import group_executions, annotate_cycles, POSITION_EPS
+from app.routes.trades import _compute_exec_rows
 from app import db
 from datetime import date, datetime
 
@@ -38,6 +40,37 @@ def go_to_date():
     return redirect(url_for("journal.journal_entry", entry_date=d.isoformat()))
 
 
+def _day_cycles(d):
+    """
+    One item per flat-to-flat position cycle on day d, in time order — the
+    journal draws one chart for each.
+    """
+    by_symbol = {}
+    for ex in StgExecution.query.filter_by(date=d).all():
+        by_symbol.setdefault(ex.symbol.upper(), []).append(ex)
+
+    cycles = []
+    for symbol, executions in by_symbol.items():
+        per_cycle = {}
+        for row in _compute_exec_rows(annotate_cycles(group_executions(executions))):
+            per_cycle.setdefault(row["cycle"], []).append(row)
+        for number, rows in per_cycle.items():
+            groups = [r["ex"] for r in rows]
+            pnl    = [r["net_pnl"] for r in rows if r["net_pnl"] is not None]
+            held   = sum(g.quantity if g.side == "BUY" else -g.quantity for g in groups)
+            cycles.append({
+                "symbol":    symbol,
+                "cycle":     number,          # 0 = sell(s) with no matching buy
+                "start":     min(g.time for g in groups),
+                "end":       max(g.last_time for g in groups),
+                "net_pnl":   round(sum(pnl), 2) if pnl else None,
+                "is_open":   number != 0 and held > POSITION_EPS,
+                "shares":    sum(g.quantity for g in groups if g.side == "BUY"),
+            })
+    cycles.sort(key=lambda c: (c["start"], c["symbol"]))
+    return cycles
+
+
 @journal_bp.route("/tradelog/journal/<string:entry_date>", methods=["GET", "POST"])
 def journal_entry(entry_date):
     try:
@@ -64,7 +97,7 @@ def journal_entry(entry_date):
         return redirect(url_for("journal.journal_entry", entry_date=entry_date))
 
     return render_template("journal_entry.html", entry=entry, summary=summary,
-                           entry_date=d)
+                           entry_date=d, cycles=_day_cycles(d))
 
 
 @journal_bp.route("/tradelog/journal/new")

@@ -15,6 +15,7 @@ from datetime import datetime, date
 from app import db
 from app.models import StgExecution, OdsDailySymbol, DailySummary, RtTrade
 from app.services.grouping import group_executions, clean_order_id
+from app.services.candle_cache import start_backfill
 # ---------------------------------------------------------------------------
 # Step 1 — Parse Flex XML into DataFrame
 # ---------------------------------------------------------------------------
@@ -370,6 +371,18 @@ def _recompute_daily_summary(affected_dates: set):
 # Main entry point — called by both file upload and Flex HTTP sync
 # ---------------------------------------------------------------------------
 def import_flex_xml(content: str) -> dict:
+    """
+    Import a Flex XML (see _run_import), then fetch any missing chart data in
+    the background. Runs after "nothing new" imports too, so earlier failed
+    downloads are retried.
+    """
+    result = _run_import(content)
+    if result["ok"]:
+        start_backfill()
+    return result
+
+
+def _run_import(content: str) -> dict:
     """
     Full parse → validate → dedup → STG → ODS → RT → DailySummary pipeline.
     Returns a result dict with ok, new_rows, skipped, warnings, errors.

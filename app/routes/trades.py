@@ -217,7 +217,8 @@ def trade_chart_data(trade_date, symbol):
         symbol     = symbol.upper(),
         trade_date = d,
         executions = executions,
-        fills      = group_executions(executions),
+        fills      = annotate_cycles(group_executions(executions)),
+        refresh    = request.args.get("refresh") == "1",
     )
     return jsonify(data or {"error": "No market data available"})
 

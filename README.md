@@ -103,6 +103,23 @@ sudo systemctl restart tradelog
 
 ---
 
+## Chart data (Polygon.io / Massive)
+
+Set `POLYGON_API_KEY` in `.env`. 1-minute bars are downloaded once per symbol and
+day (unadjusted, 04:00-20:00 ET) and stored in the `candle_cache` table. Today's
+bars are never stored.
+
+```bash
+flask --app wsgi backfill-candles   # fetch bars for past trades (3 per minute)
+flask --app wsgi clear-candles      # delete the stored bars
+```
+
+Every successful import (scheduled sync, Sync Now or file upload) then fetches
+anything still missing in the background. The data is
+licensed for personal use only; if your Massive licence ends, delete it.
+
+---
+
 ## IBKR Flex Query Setup
 
 1. Log in to IBKR Account Management → Reports → Flex Queries

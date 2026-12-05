@@ -56,7 +56,7 @@
       <span id="chartStatus" class="text-slate-400 text-xs"></span>
       <button id="reloadChart"
               class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-lg text-xs font-medium transition-colors hidden">
-        Reload
+        Re-fetch
       </button>
     </div>
   </div>
@@ -261,169 +261,39 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='trade_chart.js') }}"></script>
 <script>
 const CHART_URL = "/tradelog/trades/{{ trade_date.isoformat() }}/{{ symbol }}/chart";
 const statusEl  = document.getElementById("chartStatus");
 const reloadBtn = document.getElementById("reloadChart");
+const chartEl   = document.getElementById("chartContainer");
+let chart = null, retryTimer = null;
 
-// All timestamps from backend are UTC seconds.
-// Display as US/Eastern via toLocaleTimeString — no offset arithmetic needed.
-const tickMarkFormatter = t => new Date(t * 1000).toLocaleTimeString("en-US", {
-  timeZone: "America/New_York",
-  hour:     "2-digit",
-  minute:   "2-digit",
-  hour12:   false,
-});
-
-async function loadChart() {
+// refresh = true downloads the bars again instead of using the stored copy
+async function loadChart(refresh = false) {
+  clearTimeout(retryTimer);
   statusEl.textContent = "Loading market data…";
   reloadBtn.classList.add("hidden");
-  document.getElementById("chartContainer").innerHTML = "";
 
   try {
-    const resp = await fetch(CHART_URL);
+    const resp = await fetch(CHART_URL + (refresh ? "?refresh=1" : ""));
     const data = await resp.json();
+    const error = data.error || (!data.candles?.length && "No candle data.");
 
-    if (data.error)            { statusEl.textContent = data.error;        reloadBtn.classList.remove("hidden"); return; }
-    if (!data.candles?.length) { statusEl.textContent = "No candle data."; reloadBtn.classList.remove("hidden"); return; }
-
-    statusEl.textContent = `${data.candles.length} candles · ${data.fills.length} fills`;
-
-    const containerEl = document.getElementById("chartContainer");
-
-    // ── Single chart, two panes (v5 API) ──
-    const chart = LightweightCharts.createChart(containerEl, {
-      width:  containerEl.clientWidth,
-      height: 540,
-      layout: {
-        background: { color: "#0f172a" },
-        textColor:  "#f1f5f9",
-        panes: {
-          separatorColor:      "#334155",
-          separatorHoverColor: "#475569",
-          enableResize:        true,
-        },
-      },
-      grid: {
-        vertLines: { color: "#1e293b" },
-        horzLines: { color: "#1e293b" },
-      },
-      crosshair:       { mode: LightweightCharts.CrosshairMode.Normal },
-      rightPriceScale: { borderColor: "#334155" },
-      timeScale: {
-        borderColor:       "#334155",
-        timeVisible:       true,
-        secondsVisible:    false,
-        tickMarkFormatter,
-      },
-    });
-
-    // ── Pane 0: Volume ──
-    const volSeries = chart.addSeries(
-      LightweightCharts.HistogramSeries,
-      { priceFormat: { type: "volume" }, priceScaleId: "vol" },
-      0
-    );
-    chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
-    volSeries.setData(data.volume);
-
-    // ── Pane 0: Candlesticks ──
-    const candleSeries = chart.addSeries(
-      LightweightCharts.CandlestickSeries,
-      {
-        upColor: "#22c55e", downColor: "#ef4444",
-        borderUpColor: "#22c55e", borderDownColor: "#ef4444",
-        wickUpColor:   "#22c55e", wickDownColor:   "#ef4444",
-        priceScaleId: "right",
-      },
-      0
-    );
-    chart.priceScale("right").applyOptions({ scaleMargins: { top: 0.05, bottom: 0.25 } });
-    candleSeries.setData(data.candles);
-
-    // ── Pane 0: Fills — one short horizontal segment per fill, at the actual fill price ──
-    // Cyan = buy, magenta = sell: both stay clearly visible over green/red candles on the
-    // dark background and are distinct from the EMA (green/amber) and VWAP (white) lines.
-    const FILL_COLORS = { BUY: "#22d3ee", SELL: "#e879f9" };
-    (data.fills || []).forEach(f => {
-      const seg = chart.addSeries(
-        LightweightCharts.LineSeries,
-        {
-          color: FILL_COLORS[f.side] || "#ffffff",
-          lineWidth: 3,
-          priceLineVisible: false,
-          lastValueVisible: false,
-          crosshairMarkerVisible: false,
-          priceScaleId: "right",
-        },
-        0
-      );
-      seg.setData([{ time: f.start, value: f.price }, { time: f.end, value: f.price }]);
-    });
-
-    // ── Pane 0: VWAP (session, anchored 04:00 ET) ──
-    const vwapSeries = chart.addSeries(
-      LightweightCharts.LineSeries,
-      { color: "#ffffff", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, priceScaleId: "right" },
-      0
-    );
-    vwapSeries.setData(data.vwap);
-
-    // ── Pane 0: EMA 9 ──
-    const ema9Series = chart.addSeries(
-      LightweightCharts.LineSeries,
-      { color: "#86efac", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, priceScaleId: "right" },
-      0
-    );
-    ema9Series.setData(data.ema9);
-
-    // ── Pane 0: EMA 20 ──
-    const emaSeries = chart.addSeries(
-      LightweightCharts.LineSeries,
-      { color: "#f59e0b", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, priceScaleId: "right" },
-      0
-    );
-    emaSeries.setData(data.ema20);
-
-    // ── Pane 1: MACD histogram ──
-    const histSeries = chart.addSeries(
-      LightweightCharts.HistogramSeries,
-      { priceLineVisible: false, lastValueVisible: false },
-      1
-    );
-    histSeries.setData(data.histogram);
-
-    // ── Pane 1: MACD line ──
-    const macdSeries = chart.addSeries(
-      LightweightCharts.LineSeries,
-      { color: "#38bdf8", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false },
-      1
-    );
-    macdSeries.setData(data.macd_line);
-
-    // ── Pane 1: Signal line ──
-    const signalSeries = chart.addSeries(
-      LightweightCharts.LineSeries,
-      { color: "#f97316", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false },
-      1
-    );
-    signalSeries.setData(data.signal_line);
-
-    // Set pane heights
-    const panes = chart.panes();
-    if (panes[0]) panes[0].setHeight(380);
-    if (panes[1]) panes[1].setHeight(130);
-
-    // Open zoomed on the trading activity; earlier (premarket) bars stay scrollable.
-    try {
-      chart.timeScale().setVisibleRange({ from: data.view_from, to: data.view_to });
-    } catch (e) {
-      chart.timeScale().fitContent();
+    if (error) {
+      // A failed re-fetch keeps the chart that is already on screen
+      statusEl.textContent = error;
+      reloadBtn.classList.remove("hidden");
+      if (data.retry_after) retryTimer = setTimeout(() => loadChart(refresh), data.retry_after * 1000);
+      return;
     }
 
-    window.addEventListener("resize", () => {
-      chart.applyOptions({ width: containerEl.clientWidth });
-    });
+    statusEl.textContent =
+      `${data.candles.length} candles · ${data.fills.length} fills · ${data.cached ? "stored" : "downloaded"}`;
+    if (chart) chart.remove();
+    chartEl.innerHTML = "";
+    chart = TradelogChart.render(chartEl, data);
+    reloadBtn.classList.remove("hidden");
 
   } catch (e) {
     statusEl.textContent = "Error: " + e.message;
@@ -431,7 +301,7 @@ async function loadChart() {
   }
 }
 
-reloadBtn.addEventListener("click", loadChart);
+reloadBtn.addEventListener("click", () => loadChart(true));
 loadChart();
 
 // ───────────────────────── Executions table: groups + strategy tags ─────────────────────────

@@ -1,6 +1,7 @@
 """
-Market data service — 1-minute OHLCV + indicators via Polygon.io.
+Market data service — 1-minute OHLCV + indicators via Polygon.io / Massive.
 Requires POLYGON_API_KEY in .env
+Bars are downloaded (unadjusted) and cached by candle_cache.py.
 
 Indicators computed server-side:
   - Volume (per bar)
@@ -18,22 +19,17 @@ Fill snapping:
   Fills are snapped to the nearest candle boundary (minute floor) that
   exists in the returned data, so a fill at 09:30:11 lands on the 09:30
   candle, not 09:31. Each fill is returned as a one-candle-wide segment
-  {start, end, price, side}; the page draws it as a short horizontal line at
+  {start, end, price, side, cycle}; the page draws it as a short horizontal line at
   the actual fill price.
 """
-import requests
-from datetime import datetime, time as dtime, timedelta
-from flask import current_app
+from datetime import datetime
 import pytz
+from flask import current_app
 
-VWAP_ANCHOR  = dtime(4, 0)   # premarket open, US/Eastern
+from app.services.candle_cache import get_day_bars, MarketDataError
 
-EASTERN      = pytz.timezone("US/Eastern")
-UTC          = pytz.utc
-POLYGON_BASE = "https://api.massive.com/v2/aggs/ticker"
-"""
-POLYGON_BASE = "https://api.polygon.io/v2/aggs/ticker"
-"""
+EASTERN = pytz.timezone("US/Eastern")
+UTC     = pytz.utc
 
 
 def _to_utc(trade_date, t):
@@ -104,60 +100,33 @@ def _snap_to_candle(exec_utc_ts: int, candle_times: set) -> int:
     return floored
 
 
-def get_candles(symbol: str, trade_date, executions: list, fills: list = None):
+def get_candles(symbol: str, trade_date, executions: list, fills: list = None,
+                refresh: bool = False):
     """
-    Fetch 1-min OHLCV from Polygon, compute indicators, snap fills.
+    Load the day's 1-min bars (cache or API), compute indicators, snap fills.
 
-    executions: raw executions — only used for the time window.
+    executions: raw executions — only used for the opening zoom.
     fills:      what to draw (grouped fills); defaults to `executions`.
-                Each needs .time, .price, .side.
+                Each needs .time, .price, .side (.cycle is passed through).
+    refresh:    ignore the cache and download again.
 
     Returns {candles, fills, volume, ema9, ema20, vwap, macd_line, signal_line,
-             histogram, view_from, view_to} or {"error": "..."}.
+             histogram, view_from, view_to, cached} or {"error": "..."}
+    (plus "retry_after" seconds when rate limited).
     """
     if not executions:
         return {"error": "No executions provided"}
     if fills is None:
         fills = executions
 
-    api_key = current_app.config.get("POLYGON_API_KEY", "")
-    if not api_key:
-        return {"error": "POLYGON_API_KEY not configured in .env"}
-
     first_utc = _to_utc(trade_date, min(e.time for e in executions))
     last_utc  = _to_utc(trade_date, max(e.time for e in executions))
-
-    # Fetch from the 04:00 ET anchor so the session VWAP (and the EMAs) are
-    # computed over the whole premarket + regular session, not just around fills.
-    # Still a single Polygon call (a full 04:00-20:00 day is ~960 one-minute bars).
-    anchor_utc   = _to_utc(trade_date, VWAP_ANCHOR)
-    window_start = min(anchor_utc, first_utc - timedelta(minutes=5))
-    window_end   = last_utc + timedelta(minutes=30)
-    # The page opens zoomed on the trading activity; earlier bars stay scrollable.
-    view_from    = int((first_utc - timedelta(minutes=45)).timestamp())
-    view_to      = int(window_end.timestamp())
-
-    from_ms = int(window_start.timestamp() * 1000)
-    to_ms   = int(window_end.timestamp()   * 1000)
-
-    url = (
-        f"{POLYGON_BASE}/{symbol.upper()}/range/1/minute"
-        f"/{from_ms}/{to_ms}"
-        f"?adjusted=true&sort=asc&limit=5000&apiKey={api_key}"
-    )
+    # The page opens zoomed on the trading activity; the rest stays scrollable.
+    view_from = int(first_utc.timestamp()) - 45 * 60
+    view_to   = int(last_utc.timestamp())  + 30 * 60
 
     try:
-        resp = requests.get(url, timeout=15)
-        resp.raise_for_status()
-        body = resp.json()
-
-        if body.get("status") == "ERROR":
-            return {"error": f"Polygon error: {body.get('error', 'unknown')}"}
-
-        results = body.get("results", [])
-        if not results:
-            return {"error": f"No 1-min data from Polygon for {symbol} on {trade_date}. "
-                             "Check symbol and that the market was open."}
+        results, from_cache = get_day_bars(symbol, trade_date, refresh=refresh)
 
         # Build candles, volume and the running session VWAP
         candles = []
@@ -234,6 +203,7 @@ def get_candles(symbol: str, trade_date, executions: list, fills: list = None):
                 "end":   end,
                 "price": round(float(f.price), 4),
                 "side":  f.side,
+                "cycle": getattr(f, "cycle", 0),
             })
 
         return {
@@ -248,11 +218,14 @@ def get_candles(symbol: str, trade_date, executions: list, fills: list = None):
             "fills":       fill_segments,
             "view_from":   view_from,
             "view_to":     view_to,
+            "cached":      from_cache,
         }
 
-    except requests.exceptions.Timeout:
-        return {"error": "Polygon API request timed out. Try again."}
-    except requests.exceptions.RequestException as e:
-        return {"error": f"Polygon API request failed: {e}"}
-    except Exception as e:
-        return {"error": f"Unexpected error: {e}"}
+    except MarketDataError as e:
+        error = {"error": str(e)}
+        if e.retry_after:
+            error["retry_after"] = e.retry_after
+        return error
+    except Exception:
+        current_app.logger.exception("Chart data failed for %s %s", symbol, trade_date)
+        return {"error": "Unexpected error while building the chart (see server log)."}
